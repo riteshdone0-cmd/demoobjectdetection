@@ -1,0 +1,29 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply antialiased text-pashu-brown bg-pashu-white font-sans;
+  }
+}
+
+/* PashuMitra theme variables */
+:root {
+  --pashu-brown: #6B4226;
+  --pashu-white: #FFFFFF;
+  --pashu-red: #C62828;
+  --pashu-yellow: #FFF3CD;
+  --pashu-green: #2E7D32;
+  --pashu-green-light: #4CAF50;
+}
+
+/* Button glow on hover */
+.btn-glow:hover {
+  box-shadow: 0 0 20px rgba(198, 40, 40, 0.35);
+}
