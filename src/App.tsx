@@ -18,6 +18,7 @@ import { ProductDetail } from './pages/ProductDetail'
 import { Dashboard } from './pages/Dashboard'
 import { Chatbot } from './pages/Chatbot'
 import { Admin } from './pages/Admin'
+import { MultiAngleAnalysis } from './pages/MultiAngleAnalysis'
 import { LanguageProvider } from './contexts/LanguageContext'
 
 function Layout() {
@@ -40,6 +41,7 @@ function Layout() {
           <Route path="/ecommerce" element={<Ecommerce />} />
           <Route path="/ecommerce/:id" element={<ProductDetail />} />
           <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/multi-angle-analysis" element={<MultiAngleAnalysis />} />
           <Route path="/chatbot" element={<Chatbot />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<Navigate to="/home" replace />} />
