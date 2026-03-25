@@ -71,7 +71,26 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--project', type=str, default='backend/runs/train')
     parser.add_argument('--name', type=str, default='indoor_object_detection')
     parser.add_argument('--dataset', type=str, default=DATASET_REF)
+    parser.add_argument(
+        '--classes-file',
+        type=str,
+        default='',
+        help='Optional text file with comma-separated class IDs for focused training',
+    )
     return parser.parse_args()
+
+
+def read_classes_file(path: str) -> list[int] | None:
+    if not path:
+        return None
+    data = Path(path).read_text(encoding='utf-8', errors='ignore').strip()
+    if not data:
+        return None
+    parts = [item.strip() for item in data.replace('\n', ',').split(',') if item.strip()]
+    ids: list[int] = []
+    for part in parts:
+        ids.append(int(part))
+    return ids if ids else None
 
 
 def main() -> None:
@@ -93,14 +112,20 @@ def main() -> None:
 
     local_data_yaml = build_local_data_yaml(data_yaml, dataset_dir)
     print(f'Using data config: {local_data_yaml}')
+    class_ids = read_classes_file(args.classes_file)
+    if class_ids:
+        print(f'Using class filter ({len(class_ids)} IDs) from: {args.classes_file}')
     model = YOLO(args.model)
-    model.train(
-        data=str(local_data_yaml),
-        epochs=args.epochs,
-        imgsz=args.imgsz,
-        project=args.project,
-        name=args.name,
-    )
+    train_kwargs = {
+        'data': str(local_data_yaml),
+        'epochs': args.epochs,
+        'imgsz': args.imgsz,
+        'project': args.project,
+        'name': args.name,
+    }
+    if class_ids:
+        train_kwargs['classes'] = class_ids
+    model.train(**train_kwargs)
 
     best = Path(args.project) / args.name / 'weights' / 'best.pt'
     if best.exists():

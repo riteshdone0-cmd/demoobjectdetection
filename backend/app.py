@@ -111,6 +111,7 @@ class GeminiChatResult(BaseModel):
     source: str
     model: str | None = None
     error: str | None = None
+    chart: dict[str, Any] | None = None
 
 
 app = FastAPI(title='PashuMitra YOLOv8 API', version='1.1.0')
@@ -389,8 +390,11 @@ def _format_suggestion_row(row: dict[str, Any]) -> str:
     priority = str(row.get('priority', 'Today')).strip() or 'Today'
     zone = str(row.get('zone', 'Overall')).strip() or 'Overall'
     action = str(row.get('action', '')).strip()
+    why = str(row.get('why', '')).strip()
     if not action:
         return ''
+    if why:
+        return f'[{priority}] [{zone}] {action} | Why: {why}'
     return f'[{priority}] [{zone}] {action}'
 
 
@@ -708,9 +712,142 @@ def generate_gemini_chat_reply(payload: ChatRequest) -> GeminiChatResult:
         role = 'Farmer' if msg.role == 'user' else 'Assistant'
         transcript_lines.append(f'{role}: {msg.text}')
 
+    last_user = ''
+    for msg in reversed(history):
+        if msg.role == 'user':
+            last_user = msg.text.strip().lower()
+            break
+
+    graph_intent_keywords = (
+        'graph',
+        'chart',
+        'trend',
+        'line chart',
+        'bar chart',
+        'plot',
+    )
+    market_context_keywords = (
+        'price',
+        'sale',
+        'sales',
+        'market',
+        'egg',
+        'broiler',
+        'layer',
+        'pune',
+        'month',
+        'week',
+        'rate',
+    )
+    question_intent_keywords = (
+        'disease',
+        'symptom',
+        'treatment',
+        'vaccine',
+        'feed',
+        'water',
+        'biosecurity',
+        'mortality',
+        'hatch',
+        'ventilation',
+        'lighting',
+        'hens are not eating',
+    )
+    has_graph_intent = any(token in last_user for token in graph_intent_keywords)
+    has_market_context = any(token in last_user for token in market_context_keywords)
+    has_question_intent = any(token in last_user for token in question_intent_keywords)
+    wants_graph = has_graph_intent and has_market_context and not has_question_intent
+
+    if wants_graph:
+        prompt = (
+            'You are PashuMitra AI chatbot for Indian poultry farmers. '
+            'User is asking for market trend chart/graph. '
+            'Also provide a short direct answer before chart insight. '
+            'Return STRICT JSON only with schema:\n'
+            '{'
+            '"reply":"short helpful response",'
+            '"chart":{'
+            '"title":"...",'
+            '"type":"line|bar",'
+            '"labels":["..."],'
+            '"values":[1,2,3],'
+            '"unit":"INR/kg|INR/egg|birds|eggs|%",'
+            '"note":"If official data is unavailable, clearly say Estimated trend based on market pattern."'
+            '}'
+            '}\n'
+            'Rules: 6-10 points, labels and values length must match, values numeric only. '
+            'Use Pune context if asked. '
+            'Do NOT claim real-time/current official data unless explicitly provided in conversation. '
+            'Prefer wording: Estimated trend based on market pattern. '
+            'Reply must be simple, farmer-friendly, and actionable in 2-4 short lines. '
+            'Keep tone as PashuMitra farm advisor.\n\n'
+            + '\n'.join(transcript_lines)
+            + '\nAssistant JSON:'
+        )
+        raw = _call_gemini_generate_content([{'text': prompt}], timeout=30)
+        content = _strip_code_fence(raw.reply)
+        candidates: list[str] = [content]
+        match = re.search(r'\{[\s\S]*\}', content)
+        if match:
+            candidates.append(match.group(0))
+
+        for candidate in candidates:
+            try:
+                parsed = json.loads(candidate)
+                if not isinstance(parsed, dict):
+                    continue
+                reply = str(parsed.get('reply', '')).strip()
+                chart = parsed.get('chart')
+                if not reply:
+                    continue
+                # Safety: avoid false "current/live" claim when no live source is present.
+                if re.search(r'\b(current|live|real-time)\b', reply, flags=re.IGNORECASE):
+                    reply = re.sub(
+                        r'\b(current|live|real-time)\b',
+                        'estimated',
+                        reply,
+                        flags=re.IGNORECASE,
+                    )
+                if isinstance(chart, dict):
+                    labels = chart.get('labels')
+                    values = chart.get('values')
+                    if isinstance(labels, list) and isinstance(values, list) and len(labels) == len(values) and len(labels) >= 4:
+                        safe_labels = [str(item) for item in labels[:12]]
+                        safe_values: list[float] = []
+                        ok = True
+                        for value in values[:12]:
+                            try:
+                                safe_values.append(float(value))
+                            except (TypeError, ValueError):
+                                ok = False
+                                break
+                        if ok and len(safe_labels) == len(safe_values):
+                            normalized_chart = {
+                                'title': str(chart.get('title', 'Poultry Trend')).strip() or 'Poultry Trend',
+                                'type': 'bar' if str(chart.get('type', 'line')).lower() == 'bar' else 'line',
+                                'labels': safe_labels,
+                                'values': safe_values,
+                                'unit': str(chart.get('unit', '')).strip(),
+                                'note': str(chart.get('note', '')).strip(),
+                            }
+                            return GeminiChatResult(
+                                reply=reply,
+                                source='gemini',
+                                model=raw.model,
+                                chart=normalized_chart,
+                            )
+                return GeminiChatResult(reply=reply, source='gemini', model=raw.model)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                continue
+
+        return raw
+
     prompt = (
         'You are PashuMitra AI chatbot for Indian poultry farmers. '
         'Provide concise, practical and safe poultry guidance. '
+        'Act as PashuMitra farm assistant and answer the actual user question first. '
+        'Use simple words and short sections: Problem, What to do now, Next check. '
+        'Avoid generic textbook advice. Ask only essential follow-up questions when details are missing. '
         'If disease is severe, advise contacting a qualified veterinarian. '
         'Respond in plain text.\n\n'
         + '\n'.join(transcript_lines)
@@ -878,6 +1015,8 @@ def suggestions(payload: SuggestionRequest) -> dict:
         '"action":"...","why":"..."}]}\n'
         'Rules: return only 3 to 5 suggestions, no duplicate action text, include exact zone.\n'
         'Keep each action concise (under 14 words) and practical.\n\n'
+        'Give complementary advisory suggestions, not the same direct action checklist.\n'
+        'Prefer preventive insights, monitoring advice, and risk explanation over repeating direct actions.\n'
         'Do not invent missing objects. If fan/light/feeder is not evidenced, do not claim it exists.\n'
         'Base each suggestion only on provided findings, score, and weather alerts.\n\n'
         f'Location: {payload.location}\n'
@@ -928,6 +1067,8 @@ async def suggestions_vision(
             'Rules: no generic advice, no medical diagnosis, give actionable farm operations guidance. '
             'Rules: return only 3 to 5 suggestions, no duplicate actions, include zone in every suggestion.\n'
             'Keep each action concise (under 14 words) and practical.\n\n'
+            'Give complementary advisory suggestions, not the same direct action checklist.\n'
+            'Prefer preventive insights, monitoring advice, and risk explanation over repeating direct actions.\n'
             'Do not invent missing objects. If fan/light/feeder is not evidenced in findings/images, do not claim it exists.\n'
             'Base each suggestion only on visible evidence plus weather alerts.\n\n'
             f'Location: {payload.location}\n'
@@ -982,6 +1123,7 @@ def chat_respond(payload: ChatRequest) -> dict:
         'source': result.source,
         'resolvedModel': result.model,
         'error': result.error,
+        'chart': result.chart,
     }
 
 

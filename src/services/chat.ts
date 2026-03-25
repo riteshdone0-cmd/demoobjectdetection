@@ -8,6 +8,14 @@ export type ChatReplyResponse = {
   source: 'gemini'
   resolvedModel?: string | null
   error?: string | null
+  chart?: {
+    title: string
+    type: 'line' | 'bar'
+    labels: string[]
+    values: number[]
+    unit?: string
+    note?: string
+  } | null
 }
 
 export async function fetchGeminiChatReply(messages: ChatMessagePayload[]): Promise<ChatReplyResponse> {
@@ -47,6 +55,7 @@ export async function fetchGeminiChatReply(messages: ChatMessagePayload[]): Prom
       source: 'gemini',
       resolvedModel: data.resolvedModel ?? null,
       error: data.error ?? null,
+      chart: data.chart ?? null,
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {

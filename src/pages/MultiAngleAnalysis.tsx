@@ -21,6 +21,8 @@ type MetricScore = {
   ventilation: number
   lighting: number
   spaceUsage: number
+  coverage: number
+  confidence: number
   overall: number
 }
 
@@ -45,6 +47,15 @@ type SelectedImage = {
   previewUrl: string
 }
 
+type ScanHistoryItem = {
+  id: string
+  createdAt: string
+  location: string
+  imageCount: number
+  poultryDetected: boolean
+  overallScore: number
+}
+
 const angleInputs: AngleInput[] = [
   { id: 'front', label: 'Front View' },
   { id: 'left', label: 'Left Side' },
@@ -54,6 +65,7 @@ const angleInputs: AngleInput[] = [
 ]
 
 const MAX_IMAGES = 5
+const HISTORY_KEY = 'pashumitra_scan_history_v1'
 
 const CLASS_ALIASES = {
   hen: ['hen', 'chicken', 'bird', 'broiler', 'layer', 'poultry'],
@@ -68,9 +80,14 @@ function matchesAlias(className: string, keywords: string[]): boolean {
   return keywords.some((keyword) => normalized === keyword || normalized.includes(keyword))
 }
 
-function countByAlias(image: YoloImageResult, key: keyof typeof CLASS_ALIASES): number {
+function countByAlias(
+  image: YoloImageResult,
+  key: keyof typeof CLASS_ALIASES,
+  options: { minConfidence?: number } = {},
+): number {
   const keywords = CLASS_ALIASES[key]
-  return image.detections.filter((d) => matchesAlias(d.className, keywords)).length
+  const minConfidence = options.minConfidence ?? 0
+  return image.detections.filter((d) => d.confidence >= minConfidence && matchesAlias(d.className, keywords)).length
 }
 
 function getClassCounts(image: YoloImageResult): Array<{ className: string; count: number }> {
@@ -91,11 +108,11 @@ function getAverageConfidence(image: YoloImageResult): number {
 
 function hasFarmSignals(image: YoloImageResult): boolean {
   return (
-    countByAlias(image, 'hen') > 0 ||
-    countByAlias(image, 'waste') > 0 ||
-    countByAlias(image, 'feeder') > 0 ||
-    countByAlias(image, 'ventilation') > 0 ||
-    countByAlias(image, 'light') > 0
+    countByAlias(image, 'hen', { minConfidence: 0.25 }) > 0 ||
+    countByAlias(image, 'waste', { minConfidence: 0.25 }) > 0 ||
+    countByAlias(image, 'feeder', { minConfidence: 0.25 }) > 0 ||
+    countByAlias(image, 'ventilation', { minConfidence: 0.25 }) > 0 ||
+    countByAlias(image, 'light', { minConfidence: 0.25 }) > 0
   )
 }
 
@@ -141,11 +158,11 @@ function buildFindings(results: LabeledImageResult[]): ZoneFinding[] {
       severity: avgConfidence < 0.35 ? 'Low' : 'Medium',
     })
 
-    const hens = countByAlias(image, 'hen')
-    const waste = countByAlias(image, 'waste')
-    const feeders = countByAlias(image, 'feeder')
-    const vents = countByAlias(image, 'ventilation')
-    const lights = countByAlias(image, 'light')
+    const hens = countByAlias(image, 'hen', { minConfidence: 0.35 })
+    const waste = countByAlias(image, 'waste', { minConfidence: 0.3 })
+    const feeders = countByAlias(image, 'feeder', { minConfidence: 0.3 })
+    const vents = countByAlias(image, 'ventilation', { minConfidence: 0.3 })
+    const lights = countByAlias(image, 'light', { minConfidence: 0.3 })
 
     if (waste > 0) {
       findings.push({
@@ -156,7 +173,7 @@ function buildFindings(results: LabeledImageResult[]): ZoneFinding[] {
       })
     }
 
-    if (hens > feeders * 40 && hens > 35) {
+    if (hens > feeders * 60 && hens >= 20) {
       findings.push({
         zone: image.label,
         issue: 'Overcrowding near feeding area',
@@ -165,20 +182,29 @@ function buildFindings(results: LabeledImageResult[]): ZoneFinding[] {
       })
     }
 
-    if (hens > 0 && vents === 0) {
+    if (hens >= 3 && vents === 0) {
       findings.push({
         zone: image.label,
         issue: 'Poor airflow indicators',
-        action: `Add fan near ${image.label.toLowerCase()} and open ventilation points.`,
+        action: `No fan/vent detected in ${image.label.toLowerCase()}. Add fan and open ventilation points.`,
         severity: 'Medium',
       })
     }
 
-    if (hens > 0 && lights === 0) {
+    if (hens >= 3 && lights === 0) {
       findings.push({
         zone: image.label,
         issue: 'Low lighting coverage',
-        action: `Improve lighting in dark zones around ${image.label.toLowerCase()}.`,
+        action: `No light source detected in ${image.label.toLowerCase()}. Add proper shed lighting.`,
+        severity: 'Low',
+      })
+    }
+
+    if (avgConfidence < 0.3) {
+      findings.push({
+        zone: image.label,
+        issue: 'Low detection confidence',
+        action: `Retake ${image.label.toLowerCase()} in good lighting with full shed visibility.`,
         severity: 'Low',
       })
     }
@@ -189,19 +215,23 @@ function buildFindings(results: LabeledImageResult[]): ZoneFinding[] {
 
 function computeScores(results: LabeledImageResult[], findings: ZoneFinding[]): MetricScore {
   if (results.length === 0) {
-    return { cleanliness: 0, density: 0, ventilation: 0, lighting: 0, spaceUsage: 0, overall: 0 }
+    return { cleanliness: 0, density: 0, ventilation: 0, lighting: 0, spaceUsage: 0, coverage: 0, confidence: 0, overall: 0 }
   }
 
-  const totalWaste = results.reduce((sum, image) => sum + countByAlias(image, 'waste'), 0)
-  const totalHens = results.reduce((sum, image) => sum + countByAlias(image, 'hen'), 0)
-  const totalFeeders = results.reduce((sum, image) => sum + countByAlias(image, 'feeder'), 0)
-  const totalVent = results.reduce((sum, image) => sum + countByAlias(image, 'ventilation'), 0)
-  const totalLight = results.reduce((sum, image) => sum + countByAlias(image, 'light'), 0)
+  const totalWaste = results.reduce((sum, image) => sum + countByAlias(image, 'waste', { minConfidence: 0.3 }), 0)
+  const totalHens = results.reduce((sum, image) => sum + countByAlias(image, 'hen', { minConfidence: 0.35 }), 0)
+  const totalFeeders = results.reduce((sum, image) => sum + countByAlias(image, 'feeder', { minConfidence: 0.3 }), 0)
+  const totalVent = results.reduce((sum, image) => sum + countByAlias(image, 'ventilation', { minConfidence: 0.3 }), 0)
+  const totalLight = results.reduce((sum, image) => sum + countByAlias(image, 'light', { minConfidence: 0.3 }), 0)
   const totalDetections = results.reduce((sum, image) => sum + image.detections.length, 0)
   const farmSignalCount = results.filter((image) => hasFarmSignals(image)).length
+  const avgConfidence =
+    results.reduce((sum, image) => sum + getAverageConfidence(image), 0) / Math.max(1, results.length)
+  const coverageScore = clamp((farmSignalCount / Math.max(1, results.length)) * 100)
+  const confidenceScore = clamp(((avgConfidence - 0.15) / 0.65) * 100)
 
   if (totalDetections === 0 || farmSignalCount === 0) {
-    return { cleanliness: 0, density: 0, ventilation: 0, lighting: 0, spaceUsage: 0, overall: 0 }
+    return { cleanliness: 0, density: 0, ventilation: 0, lighting: 0, spaceUsage: 0, coverage: 0, confidence: 0, overall: 0 }
   }
 
   const overcrowdedZones = findings.filter((f) => f.issue.toLowerCase().includes('overcrowding')).length
@@ -213,7 +243,15 @@ function computeScores(results: LabeledImageResult[], findings: ZoneFinding[]): 
   const ventilation = clamp(100 - lowVentZones * 20 - Math.max(0, results.length - totalVent) * 6)
   const lighting = clamp(100 - lowLightZones * 16 - Math.max(0, results.length - totalLight) * 5)
   const spaceUsage = clamp(100 - overcrowdedZones * 15)
-  const overall = Math.round((cleanliness + density + ventilation + lighting + spaceUsage) / 5)
+  const overall = Math.round(
+    cleanliness * 0.22 +
+    density * 0.2 +
+    ventilation * 0.2 +
+    lighting * 0.16 +
+    spaceUsage * 0.12 +
+    coverageScore * 0.06 +
+    confidenceScore * 0.04,
+  )
 
   return {
     cleanliness: Math.round(cleanliness),
@@ -221,6 +259,8 @@ function computeScores(results: LabeledImageResult[], findings: ZoneFinding[]): 
     ventilation: Math.round(ventilation),
     lighting: Math.round(lighting),
     spaceUsage: Math.round(spaceUsage),
+    coverage: Math.round(coverageScore),
+    confidence: Math.round(confidenceScore),
     overall,
   }
 }
@@ -345,41 +385,18 @@ function buildFarmerActions(
   })
 }
 
-function parseGeminiSuggestionToAction(suggestion: string): FarmerAction | null {
-  const trimmed = suggestion.trim()
-  if (!trimmed) return null
-  if (/^[\[\]\{\},]+$/.test(trimmed)) return null
-  if (/^"?\w+"?\s*:/.test(trimmed)) return null
-
-  const priorityMatch = trimmed.match(/\[(Immediate|Today|This Week)\]/i)
-  const priority = (priorityMatch?.[1] ?? 'Today') as FarmerAction['priority']
-
-  const withoutTags = trimmed
-    .split(/\s*\|\s*Why:\s*/i)[0]
-    .replace(/\[(Immediate|Today|This Week)\]/gi, '')
-    .replace(/\[(Front|Left|Right|Top|Back|Overall)\]/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-
-  if (!withoutTags) return null
-  const text = withoutTags.length > 120 ? `${withoutTags.slice(0, 117)}...` : withoutTags
-  return { priority, text }
+function normalizeForCompare(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
-function buildFarmerActionsFromGemini(suggestions: string[]): FarmerAction[] {
-  const output: FarmerAction[] = []
-  const seen = new Set<string>()
-
-  for (const suggestion of suggestions) {
-    const action = parseGeminiSuggestionToAction(suggestion)
-    if (!action) continue
-    const key = `${action.priority}-${action.text.toLowerCase()}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    output.push(action)
-  }
-
-  return output.slice(0, 5)
+function extractActionIntent(text: string): string {
+  const t = text.toLowerCase()
+  if (t.includes('fan') || t.includes('vent') || t.includes('airflow')) return 'ventilation'
+  if (t.includes('light') || t.includes('lighting')) return 'lighting'
+  if (t.includes('waste') || t.includes('litter') || t.includes('clean')) return 'cleaning'
+  if (t.includes('reduce hens') || t.includes('overcrowd') || t.includes('density')) return 'density'
+  if (t.includes('feed') || t.includes('feeder') || t.includes('water') || t.includes('drinker')) return 'feed_water'
+  return 'general'
 }
 
 function parseGeminiSuggestionView(suggestion: string): GeminiSuggestionView | null {
@@ -391,22 +408,31 @@ function parseGeminiSuggestionView(suggestion: string): GeminiSuggestionView | n
 
   const priority = (priorityMatch?.[1] ?? 'Today') as GeminiSuggestionView['priority']
   const zone = zoneMatch?.[1] ?? 'Overall'
-  const text = trimmed
-    .split(/\s*\|\s*Why:\s*/i)[0]
+  const [actionPart, whyPart] = trimmed.split(/\s*\|\s*Why:\s*/i)
+  const actionText = (actionPart ?? '')
     .replace(/\[(Immediate|Today|This Week)\]/gi, '')
     .replace(/\[(Front|Left|Right|Top|Back|Overall)\]/gi, '')
     .replace(/\s+/g, ' ')
     .trim()
 
-  if (!text) return null
-  return { priority, zone, suggestion: text }
+  const whyText = (whyPart ?? '').replace(/\s+/g, ' ').trim()
+  const suggestionText = (whyText || actionText).trim()
+
+  if (!suggestionText) return null
+  return { priority, zone, suggestion: suggestionText }
 }
 
 export function MultiAngleAnalysis() {
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const cameraInputRef = useRef<HTMLInputElement>(null)
+  const cameraVideoRef = useRef<HTMLVideoElement>(null)
+  const cameraStreamRef = useRef<MediaStream | null>(null)
+  const cameraShotsRef = useRef<SelectedImage[]>([])
   const [images, setImages] = useState<SelectedImage[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [cameraShots, setCameraShots] = useState<SelectedImage[]>([])
+  const [cameraError, setCameraError] = useState<string | null>(null)
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
   const [isScanning, setIsScanning] = useState(false)
   const [scanError, setScanError] = useState<string | null>(null)
   const [scanData, setScanData] = useState<YoloAnalyzeResponse | null>(null)
@@ -423,6 +449,8 @@ export function MultiAngleAnalysis() {
   const [geminiSource, setGeminiSource] = useState<'gemini' | 'fallback' | null>(null)
   const [geminiResolvedModel, setGeminiResolvedModel] = useState<string | null>(null)
   const [insightError, setInsightError] = useState<string | null>(null)
+  const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([])
+  const [nonFarmPopupOpen, setNonFarmPopupOpen] = useState(false)
   const [conf, setConf] = useState(0.2)
   const [iou, setIou] = useState(0.45)
 
@@ -433,6 +461,56 @@ export function MultiAngleAnalysis() {
       }
     }
   }, [images])
+
+  useEffect(() => {
+    if (!cameraOpen || !cameraStream || !cameraVideoRef.current) return
+
+    const video = cameraVideoRef.current
+    video.srcObject = cameraStream
+    void video.play().catch(() => {
+      setCameraError('Camera preview could not start. Please allow camera permission and retry.')
+    })
+  }, [cameraOpen, cameraStream])
+
+  useEffect(() => {
+    cameraStreamRef.current = cameraStream
+  }, [cameraStream])
+
+  useEffect(() => {
+    cameraShotsRef.current = cameraShots
+  }, [cameraShots])
+
+  useEffect(() => {
+    return () => {
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((track) => track.stop())
+      }
+      for (const shot of cameraShotsRef.current) {
+        URL.revokeObjectURL(shot.previewUrl)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY)
+      if (!raw) return
+      const parsed = JSON.parse(raw) as ScanHistoryItem[]
+      if (Array.isArray(parsed)) {
+        setScanHistory(parsed.slice(0, 10))
+      }
+    } catch {
+      setScanHistory([])
+    }
+  }, [])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(scanHistory.slice(0, 10)))
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [scanHistory])
 
   const uploadedCount = images.length
 
@@ -460,29 +538,73 @@ export function MultiAngleAnalysis() {
   const actionSuggestions = useMemo(() => buildActionSuggestions(findings), [findings])
   const activeAlerts = weatherAlerts.length > 0 ? weatherAlerts : smartAlerts
   const displayAlerts = useMemo(() => Array.from(new Set(activeAlerts)), [activeAlerts])
-  const geminiActions = useMemo(() => buildFarmerActionsFromGemini(geminiSuggestions), [geminiSuggestions])
+  const farmerActions = useMemo(
+    () => buildFarmerActions(score, displayAlerts, actionSuggestions),
+    [score, displayAlerts, actionSuggestions],
+  )
+  const farmerActionIntents = useMemo(
+    () => new Set(farmerActions.map((item) => extractActionIntent(item.text))),
+    [farmerActions],
+  )
   const geminiSuggestionViews = useMemo(
-    () =>
-      geminiSuggestions
+    () => {
+      const parsed = geminiSuggestions
         .map((item) => parseGeminiSuggestionView(item))
         .filter((item): item is GeminiSuggestionView => item !== null)
-        .slice(0, 5),
-    [geminiSuggestions],
-  )
-  const farmerActions = useMemo(
-    () =>
-      geminiActions.length > 0
-        ? geminiActions
-        : buildFarmerActions(score, displayAlerts, actionSuggestions),
-    [geminiActions, score, displayAlerts, actionSuggestions],
+
+      const filtered = parsed
+        .filter((item) => !farmerActionIntents.has(extractActionIntent(item.suggestion)))
+        .filter((item) => {
+          const suggestionKey = normalizeForCompare(item.suggestion)
+          return !farmerActions.some((action) => {
+            const actionKey = normalizeForCompare(action.text)
+            return (
+              suggestionKey === actionKey ||
+              suggestionKey.includes(actionKey) ||
+              actionKey.includes(suggestionKey)
+            )
+          })
+        })
+
+      // If filters remove everything, still show Gemini output so farmer can see AI suggestions.
+      const visible = filtered.length > 0 ? filtered : parsed
+      return visible.slice(0, 5)
+    },
+    [geminiSuggestions, farmerActions, farmerActionIntents],
   )
   const poultryConfirmed = score.overall > 0
+  const uploadProgress = Math.round((uploadedCount / MAX_IMAGES) * 100)
+  const scoreCondition = score.overall >= 80 ? 'Good' : score.overall >= 55 ? 'Moderate' : 'Poor'
+  const scoreColor = score.overall >= 80 ? '#16A34A' : score.overall >= 55 ? '#F59E0B' : '#DC2626'
+  const ringRadius = 58
+  const ringCircumference = 2 * Math.PI * ringRadius
+  const ringOffset = ringCircumference - (score.overall / 100) * ringCircumference
 
-  const detectedClasses = useMemo(
+  const zoneReports = useMemo(
     () =>
-      Array.from(
-        new Set(labeledResults.flatMap((image) => image.detections.map((detection) => detection.className))),
-      ),
+      labeledResults.map((image) => {
+        const hens = countByAlias(image, 'hen', { minConfidence: 0.35 })
+        const waste = countByAlias(image, 'waste', { minConfidence: 0.3 })
+        const vent = countByAlias(image, 'ventilation', { minConfidence: 0.3 })
+        const light = countByAlias(image, 'light', { minConfidence: 0.3 })
+        const issues: string[] = []
+
+        if (waste > 0) issues.push('Waste detected')
+        if (hens >= 3 && vent === 0) issues.push('Airflow poor')
+        if (hens >= 3 && light === 0) issues.push('Lighting low')
+        if (hens >= 20) issues.push('Bird count high')
+
+        const status = issues.length >= 2 ? 'Poor' : issues.length === 1 ? 'Moderate' : 'Good'
+        return {
+          label: image.label,
+          hens,
+          waste,
+          vent,
+          light,
+          issues,
+          status,
+        }
+      }),
     [labeledResults],
   )
 
@@ -520,6 +642,32 @@ export function MultiAngleAnalysis() {
     })
   }
 
+  const resetScanOutputs = () => {
+    setScanError(null)
+    setInsightError(null)
+    setScanData(null)
+    setWeatherAlerts([])
+    setWeatherSnapshot(null)
+    setGeminiSuggestions([])
+    setGeminiSource(null)
+    setGeminiResolvedModel(null)
+  }
+
+  const clearAllFields = () => {
+    for (const image of images) {
+      URL.revokeObjectURL(image.previewUrl)
+    }
+    setImages([])
+    clearCameraShots(true)
+    setNonFarmPopupOpen(false)
+    resetScanOutputs()
+  }
+
+  const retakeAllPhotos = () => {
+    clearAllFields()
+    setPickerOpen(true)
+  }
+
   const openPicker = () => {
     if (images.length >= MAX_IMAGES) {
       setScanError(`Maximum ${MAX_IMAGES} photos allowed.`)
@@ -529,9 +677,58 @@ export function MultiAngleAnalysis() {
     setPickerOpen(true)
   }
 
-  const openCamera = () => {
+  const stopCameraStream = (stream?: MediaStream | null) => {
+    const active = stream ?? cameraStream
+    if (!active) return
+    active.getTracks().forEach((track) => track.stop())
+    setCameraStream(null)
+  }
+
+  const clearCameraShots = (revoke = true) => {
+    if (revoke) {
+      for (const shot of cameraShots) {
+        URL.revokeObjectURL(shot.previewUrl)
+      }
+    }
+    setCameraShots([])
+  }
+
+  const closeCamera = (options: { revokeShots?: boolean } = {}) => {
+    const { revokeShots = true } = options
+    stopCameraStream()
+    clearCameraShots(revokeShots)
+    setCameraError(null)
+    setCameraOpen(false)
+  }
+
+  const openCamera = async () => {
     setPickerOpen(false)
-    cameraInputRef.current?.click()
+    setCameraError(null)
+    if (images.length >= MAX_IMAGES) {
+      setScanError(`Maximum ${MAX_IMAGES} photos allowed.`)
+      return
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const message = 'Camera is not supported in this browser. Use Select from Device.'
+      setCameraError(message)
+      setScanError(message)
+      return
+    }
+
+    try {
+      stopCameraStream()
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      })
+      setCameraStream(stream)
+      setCameraShots([])
+      setCameraOpen(true)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to access camera.'
+      setCameraError(`Camera access failed: ${message}`)
+      setScanError(`Camera access failed: ${message}`)
+    }
   }
 
   const openDevicePicker = () => {
@@ -539,11 +736,97 @@ export function MultiAngleAnalysis() {
     fileInputRef.current?.click()
   }
 
+  const capturePhoto = () => {
+    if (!cameraVideoRef.current) return
+    const remainingSlots = MAX_IMAGES - images.length - cameraShots.length
+    if (remainingSlots <= 0) {
+      setCameraError(`You can only keep up to ${MAX_IMAGES} photos.`)
+      return
+    }
+
+    const video = cameraVideoRef.current
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth || 1280
+    canvas.height = video.videoHeight || 720
+    const context = canvas.getContext('2d')
+    if (!context) {
+      setCameraError('Photo capture failed. Please retry.')
+      return
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height)
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          setCameraError('Photo capture failed. Please retry.')
+          return
+        }
+        const now = Date.now()
+        const file = new File([blob], `camera-${now}.jpg`, { type: 'image/jpeg', lastModified: now })
+        const key = `${file.name}-${file.size}-${file.lastModified}`
+        setCameraShots((prev) => [
+          ...prev,
+          {
+            id: key,
+            file,
+            previewUrl: URL.createObjectURL(file),
+          },
+        ])
+      },
+      'image/jpeg',
+      0.92,
+    )
+  }
+
+  const removeCameraShot = (id: string) => {
+    setCameraShots((prev) => {
+      const target = prev.find((item) => item.id === id)
+      if (target) URL.revokeObjectURL(target.previewUrl)
+      return prev.filter((item) => item.id !== id)
+    })
+  }
+
+  const useCameraPhotos = () => {
+    if (cameraShots.length === 0) {
+      setCameraError('Capture at least one photo before using.')
+      return
+    }
+
+    setImages((prev) => {
+      const existing = new Set(prev.map((img) => `${img.file.name}-${img.file.size}-${img.file.lastModified}`))
+      const next = [...prev]
+      for (const shot of cameraShots) {
+        if (next.length >= MAX_IMAGES) break
+        const key = `${shot.file.name}-${shot.file.size}-${shot.file.lastModified}`
+        if (existing.has(key)) continue
+        existing.add(key)
+        next.push(shot)
+      }
+      return next
+    })
+    closeCamera({ revokeShots: false })
+  }
+
+  const pushScanHistory = (item: Omit<ScanHistoryItem, 'id' | 'createdAt'>) => {
+    const historyItem: ScanHistoryItem = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      createdAt: new Date().toISOString(),
+      ...item,
+    }
+    setScanHistory((prev) => [historyItem, ...prev].slice(0, 10))
+  }
+
+  const handleNonFarmPopupOk = () => {
+    setNonFarmPopupOpen(false)
+    clearAllFields()
+  }
+
   const handleScan = async () => {
     setScanError(null)
     setInsightError(null)
     setGeminiSource(null)
     setGeminiResolvedModel(null)
+    setNonFarmPopupOpen(false)
 
     if (preparedInputs.length === 0) {
       setScanError('Please add at least one photo before scanning.')
@@ -561,11 +844,20 @@ export function MultiAngleAnalysis() {
       })
       const derivedFindings = buildFindings(derivedLabeled)
       const derivedScore = computeScores(derivedLabeled, derivedFindings)
+      const poultryDetected = derivedScore.overall > 0
 
-      if (derivedScore.overall === 0) {
+      pushScanHistory({
+        location,
+        imageCount: preparedInputs.length,
+        poultryDetected,
+        overallScore: derivedScore.overall,
+      })
+
+      if (!poultryDetected) {
         setWeatherAlerts(['Poultry farm not confirmed from uploaded images. Please upload proper poultry farm photos.'])
         setWeatherSnapshot(null)
         setGeminiSuggestions([])
+        setNonFarmPopupOpen(true)
         return
       }
 
@@ -618,43 +910,72 @@ export function MultiAngleAnalysis() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 bg-[#F8F5F0]">
       <motion.div
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
-        className="rounded-3xl border border-pashu-brown/10 bg-gradient-to-r from-pashu-brown to-[#2e5d3a] text-white p-8 shadow-pashu-lg"
+        className="rounded-[20px] bg-gradient-to-r from-[#14532D] to-[#16A34A] text-white p-6 shadow-[0_12px_30px_rgba(20,83,45,0.22)]"
       >
-        <p className="text-xs uppercase tracking-wider text-white/80">AI Farm Intelligence</p>
-        <h1 className="mt-2 text-3xl md:text-4xl font-extrabold">Advanced Object Detection - Multi-Angle Farm Analysis</h1>
-        <p className="mt-3 max-w-4xl text-white/90 text-sm md:text-base">
-          One button upload flow with camera/gallery selection, quick scan, and professional farm improvement report.
-        </p>
+        <p className="text-xs uppercase tracking-[0.16em] text-white/85">PashuMitra</p>
+        <h1 className="mt-2 text-2xl md:text-3xl font-bold">Smart Poultry Farm Analysis</h1>
+        <p className="mt-2 text-sm text-white/90">Upload farm photos, scan, and get easy action steps.</p>
       </motion.div>
 
-      <section className="mt-8 rounded-2xl border border-pashu-brown/10 bg-white shadow-pashu p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <section className="mt-6 rounded-[20px] bg-white p-5 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-semibold text-pashu-brown">1. Add Photos and Scan</h2>
-            <p className="text-sm text-pashu-brown/65 mt-1">Use camera or select from device. You can add up to 5 photos.</p>
+            <h2 className="text-lg font-semibold text-[#14532D]">1. Upload Farm Photos</h2>
+            <p className="text-sm text-[#14532D]/70 mt-1">Front View, Left, Right, Top, Back</p>
           </div>
           <div className="flex items-center gap-3">
-            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-pashu-yellow/40 text-pashu-brown border border-pashu-brown/15">
-              {uploadedCount}/{MAX_IMAGES} photos
+            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#ECFDF3] text-[#166534] border border-[#86EFAC]">
+              {uploadedCount}/{MAX_IMAGES}
             </span>
             <button
               type="button"
               onClick={openPicker}
-              className="px-5 py-2.5 rounded-lg bg-pashu-brown text-white text-sm font-semibold hover:bg-pashu-brown/90 transition-colors"
+              className="px-4 py-2 rounded-xl bg-[#16A34A] text-white text-sm font-semibold hover:bg-[#15803D] transition-colors"
             >
-              Add Photos
+              Upload
             </button>
             <button
               type="button"
               onClick={handleScan}
-              className="px-5 py-2.5 rounded-lg bg-pashu-red text-white text-sm font-semibold hover:bg-red-700 transition-colors"
+              className="px-4 py-2 rounded-xl bg-[#14532D] text-white text-sm font-semibold hover:bg-[#0f3f23] transition-colors"
             >
-              {isScanning ? 'Scanning...' : 'Scan Now'}
+              {isScanning ? 'Scanning...' : 'Scan Farm'}
             </button>
+            {uploadedCount >= MAX_IMAGES && (
+              <>
+                <button
+                  type="button"
+                  onClick={retakeAllPhotos}
+                  className="px-4 py-2 rounded-xl border border-[#14532D]/30 text-[#14532D] text-sm font-semibold hover:bg-[#F8F5F0] transition-colors"
+                >
+                  Retake
+                </button>
+                <button
+                  type="button"
+                  onClick={clearAllFields}
+                  className="px-4 py-2 rounded-xl border border-[#DC2626]/30 text-[#B91C1C] text-sm font-semibold hover:bg-[#FEF2F2] transition-colors"
+                >
+                  Clear
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[#14532D]">
+            <span>Upload Progress</span>
+            <span>{Math.round((uploadedCount / MAX_IMAGES) * 100)}%</span>
+          </div>
+          <div className="h-2 rounded-full bg-[#E8E1D8]">
+            <div
+              className="h-2 rounded-full bg-[#16A34A] transition-all duration-300"
+              style={{ width: `${Math.round((uploadedCount / MAX_IMAGES) * 100)}%` }}
+            />
           </div>
         </div>
 
@@ -669,48 +990,37 @@ export function MultiAngleAnalysis() {
             event.currentTarget.value = ''
           }}
         />
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(event) => {
-            addFiles(event.target.files)
-            event.currentTarget.value = ''
-          }}
-        />
 
         {pickerOpen && (
           <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-black/45 p-4">
-            <div className="w-full max-w-md rounded-2xl bg-white border border-pashu-brown/10 shadow-pashu-lg p-5">
-              <h3 className="text-lg font-semibold text-pashu-brown">Add Farm Photos</h3>
-              <p className="mt-1 text-sm text-pashu-brown/70">
+            <div className="w-full max-w-md rounded-[20px] bg-white border border-[#E5DED5] shadow-[0_20px_40px_rgba(15,23,42,0.24)] p-5">
+              <h3 className="text-lg font-semibold text-[#14532D]">Add Farm Photos</h3>
+              <p className="mt-1 text-sm text-[#14532D]/70">
                 Choose camera or device gallery. You can upload up to {MAX_IMAGES} images.
               </p>
-              <p className="mt-1 text-xs text-pashu-brown/60">
+              <p className="mt-1 text-xs text-[#14532D]/60">
                 Tip: If camera allows one photo at a time, tap Add Photos again to capture next photo.
               </p>
               <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={openCamera}
-                  className="rounded-lg border border-pashu-brown/15 bg-pashu-yellow/20 px-4 py-3 text-sm font-semibold text-pashu-brown hover:bg-pashu-yellow/30"
+                  className="rounded-xl border border-[#16A34A]/30 bg-[#ECFDF3] px-4 py-3 text-sm font-semibold text-[#14532D] hover:bg-[#D9FBE8]"
                 >
-                  Open Camera
+                  📷 Open Camera
                 </button>
                 <button
                   type="button"
                   onClick={openDevicePicker}
-                  className="rounded-lg bg-pashu-red px-4 py-3 text-sm font-semibold text-white hover:bg-red-700"
+                  className="rounded-xl bg-[#16A34A] px-4 py-3 text-sm font-semibold text-white hover:bg-[#15803D]"
                 >
-                  Select from Device
+                  🖼️ Select from Device
                 </button>
               </div>
               <button
                 type="button"
                 onClick={() => setPickerOpen(false)}
-                className="mt-3 w-full rounded-lg border border-pashu-brown/15 px-4 py-2 text-sm text-pashu-brown hover:bg-pashu-brown/5"
+                className="mt-3 w-full rounded-xl border border-[#14532D]/20 px-4 py-2 text-sm text-[#14532D] hover:bg-[#F8F5F0]"
               >
                 Cancel
               </button>
@@ -718,30 +1028,99 @@ export function MultiAngleAnalysis() {
           </div>
         )}
 
-        <div className="mt-4 rounded-xl border border-pashu-brown/10 p-4 bg-pashu-yellow/10">
-          <label className="text-sm font-medium text-pashu-brown">Location for Weather Alerts</label>
+        {cameraOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+            <div className="w-full max-w-3xl rounded-[20px] bg-white border border-[#E5DED5] shadow-[0_20px_40px_rgba(15,23,42,0.24)] p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-semibold text-[#14532D]">Camera Capture</h3>
+                  <p className="text-sm text-[#14532D]/70">
+                    Capture up to {MAX_IMAGES - images.length} photos, then click Use Photos.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#ECFDF3] text-[#166534] border border-[#86EFAC]">
+                  Captured {cameraShots.length}
+                </span>
+              </div>
+
+              <div className="mt-4 overflow-hidden rounded-2xl border border-[#D6CCC2] bg-black">
+                <video ref={cameraVideoRef} autoPlay playsInline muted className="w-full h-[300px] sm:h-[380px] object-cover" />
+              </div>
+
+              {cameraError && (
+                <p className="mt-3 rounded-xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#B91C1C] text-sm px-3 py-2">
+                  {cameraError}
+                </p>
+              )}
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={capturePhoto}
+                  className="rounded-xl bg-[#16A34A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#15803D]"
+                >
+                  Capture
+                </button>
+                <button
+                  type="button"
+                  onClick={useCameraPhotos}
+                  className="rounded-xl bg-[#14532D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0f3f23]"
+                >
+                  Use Photos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => closeCamera()}
+                  className="rounded-xl border border-[#14532D]/20 px-4 py-2 text-sm text-[#14532D] hover:bg-[#F8F5F0]"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {cameraShots.length > 0 && (
+                <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+                  {cameraShots.map((shot) => (
+                    <div key={shot.id} className="rounded-xl border border-[#E5DED5] bg-[#FCFAF6] overflow-hidden">
+                      <img src={shot.previewUrl} alt={shot.file.name} className="h-24 w-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => removeCameraShot(shot.id)}
+                        className="w-full border-t border-[#E5DED5] px-2 py-1 text-xs text-[#DC2626] hover:bg-[#FEF2F2]"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="mt-4 rounded-2xl border border-[#D6CCC2] p-4 bg-[#FCFAF6]">
+          <label className="text-sm font-medium text-[#14532D]">Location</label>
           <input
             type="text"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
-            className="mt-2 w-full rounded-lg border border-pashu-brown/20 px-3 py-2 text-sm text-pashu-brown focus:outline-none focus:ring-2 focus:ring-pashu-red/30"
+            className="mt-2 w-full rounded-xl border border-[#D6CCC2] px-3 py-2 text-sm text-[#14532D] focus:outline-none focus:ring-2 focus:ring-[#16A34A]/30"
             placeholder="e.g. Pune, Maharashtra"
           />
         </div>
 
         <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {images.map((image, index) => (
-            <div key={image.id} className="rounded-xl border border-pashu-brown/10 bg-white overflow-hidden">
-              <div className="aspect-[4/3] bg-pashu-yellow/10 overflow-hidden">
-                <img src={image.previewUrl} alt={image.file.name} className="w-full h-full object-cover" />
+            <div key={image.id} className="group rounded-[16px] border border-[#E5DED5] bg-white overflow-hidden shadow-sm">
+              <div className="aspect-[4/3] bg-[#F4EEE5] overflow-hidden">
+                <img src={image.previewUrl} alt={image.file.name} className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
               </div>
               <div className="p-3">
-                <p className="text-xs font-semibold text-pashu-brown">{angleInputs[index]?.label ?? `Photo ${index + 1}`}</p>
-                <p className="text-xs text-pashu-brown/70 truncate mt-1">{image.file.name}</p>
+                <p className="text-xs font-semibold text-[#14532D]">📍 {angleInputs[index]?.label ?? `Photo ${index + 1}`}</p>
+                <p className="text-xs text-[#14532D]/70 truncate mt-1">{image.file.name}</p>
                 <button
                   type="button"
                   onClick={() => removeImage(image.id)}
-                  className="mt-2 text-xs text-red-700 hover:text-red-800"
+                  className="mt-2 text-xs text-[#DC2626] hover:underline"
                 >
                   Remove
                 </button>
@@ -749,127 +1128,100 @@ export function MultiAngleAnalysis() {
             </div>
           ))}
           {Array.from({ length: Math.max(0, MAX_IMAGES - images.length) }).map((_, idx) => (
-            <div key={`empty-${idx}`} className="rounded-xl border-2 border-dashed border-pashu-brown/20 bg-pashu-yellow/10 p-4 text-center text-sm text-pashu-brown/60">
-              Empty slot
+            <div key={`empty-${idx}`} className="rounded-[16px] border-2 border-dashed border-[#D6CCC2] bg-[#FCFAF6] p-4 text-center text-sm text-[#14532D]/60">
+              ⬆️ Empty
             </div>
           ))}
         </div>
 
         {scanError && (
-          <p className="mt-4 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2">{scanError}</p>
+          <p className="mt-4 rounded-xl bg-[#FEF2F2] border border-[#FCA5A5] text-[#B91C1C] text-sm px-3 py-2">{scanError}</p>
         )}
       </section>
 
-      <section className="mt-6 rounded-2xl border border-pashu-brown/10 bg-white shadow-pashu p-6">
-        <h2 className="text-xl font-semibold text-pashu-brown">2. Scan Decision</h2>
+      <section className="mt-6 rounded-[20px] bg-white p-5 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-[#14532D]">Scan History</h2>
+          {scanHistory.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setScanHistory([])}
+              className="rounded-xl border border-[#DC2626]/30 px-3 py-1 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
+            >
+              Clear History
+            </button>
+          )}
+        </div>
+        {scanHistory.length === 0 ? (
+          <p className="mt-3 text-sm text-[#14532D]/70">No scans saved yet.</p>
+        ) : (
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+            {scanHistory.map((item) => (
+              <div key={item.id} className="rounded-xl border border-[#E5DED5] bg-[#FCFAF6] p-3 text-sm text-[#14532D]">
+                <p className="font-semibold">
+                  {item.poultryDetected ? 'Poultry detected' : 'Not poultry image'}
+                </p>
+                <p className="text-xs text-[#14532D]/70 mt-1">
+                  {new Date(item.createdAt).toLocaleString()}
+                </p>
+                <p className="mt-1">Location: {item.location}</p>
+                <p>Photos: {item.imageCount} | Score: {item.overallScore}/100</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mt-6 rounded-[20px] bg-white p-5 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+        {isScanning && (
+          <div className="mb-4 rounded-2xl border border-[#BBF7D0] bg-[#ECFDF3] p-4">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white text-lg">🔍</span>
+              <div>
+                <p className="font-semibold text-[#166534]">Analyzing your farm...</p>
+                <p className="text-sm text-[#166534]/80">Checking birds, waste, airflow, and lighting.</p>
+              </div>
+            </div>
+            <div className="mt-3 h-2 rounded-full bg-[#D1FAE5] overflow-hidden">
+              <div className="h-full w-1/3 rounded-full bg-[#16A34A] animate-[pulse_1.2s_ease-in-out_infinite]" />
+            </div>
+          </div>
+        )}
+        <h2 className="text-lg font-semibold text-[#14532D]">2. Scan Status</h2>
         {!scanData ? (
-          <p className="mt-3 text-pashu-brown/70">Upload 4-5 images and click Scan Now.</p>
+          <p className="mt-3 text-sm text-[#14532D]/70">Upload photos and tap Scan Farm.</p>
         ) : poultryConfirmed ? (
-          <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-800 text-sm">
-            <p className="font-semibold">Poultry farm detected in uploaded photos.</p>
-            <p className="mt-1">Object analysis completed. Follow the action plan below.</p>
+          <div className="mt-3 rounded-2xl border border-[#86EFAC] bg-[#ECFDF3] px-4 py-3 text-[#166534] text-sm">
+            <p className="font-semibold">Farm Scan Completed</p>
+            <p className="mt-1">Farm details found. Follow the steps below.</p>
           </div>
         ) : (
-          <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700 text-sm">
-            <p className="font-semibold">Poultry farm not confirmed.</p>
-            <p className="mt-1">
-              Upload clear poultry farm images (birds, feeders, litter, fans/vents, lights) from 4-5 angles and scan again.
-            </p>
-          </div>
+          <p className="mt-3 text-sm text-[#14532D]/70">Awaiting valid poultry farm images.</p>
         )}
       </section>
 
-      <section className="mt-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 rounded-2xl border border-pashu-brown/10 bg-white shadow-pashu p-6">
-          <h2 className="text-xl font-semibold text-pashu-brown">3. Detection Report</h2>
+      <section className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-2 rounded-[20px] bg-white p-5 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+          <h2 className="text-lg font-semibold text-[#14532D]">3. What To Do Now</h2>
           {!scanData ? (
-            <p className="mt-4 text-pashu-brown/70">Scan to generate report.</p>
+            <p className="mt-4 text-sm text-[#14532D]/70">Run scan to get action checklist.</p>
           ) : (
             <div className="mt-4 space-y-4">
-              <div className="rounded-lg border border-pashu-brown/10 bg-pashu-yellow/15 px-3 py-2 text-sm text-pashu-brown/80">
-                Model: <strong>{scanData.model}</strong>
-                {scanData.modelPath ? <> | Path: <strong>{scanData.modelPath}</strong></> : null}
-                {scanData.conf !== undefined ? <> | conf: <strong>{scanData.conf}</strong></> : null}
-                {scanData.iou !== undefined ? <> | iou: <strong>{scanData.iou}</strong></> : null}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-lg border border-pashu-brown/10 p-3">
-                  <div className="flex items-center justify-between text-sm text-pashu-brown">
-                    <span>Confidence (next scan)</span>
-                    <span className="font-semibold">{conf.toFixed(2)}</span>
-                  </div>
-                  <input type="range" min={0.05} max={0.8} step={0.05} value={conf} onChange={(e) => setConf(Number(e.target.value))} className="w-full mt-2" />
-                </div>
-                <div className="rounded-lg border border-pashu-brown/10 p-3">
-                  <div className="flex items-center justify-between text-sm text-pashu-brown">
-                    <span>IoU (next scan)</span>
-                    <span className="font-semibold">{iou.toFixed(2)}</span>
-                  </div>
-                  <input type="range" min={0.2} max={0.8} step={0.05} value={iou} onChange={(e) => setIou(Number(e.target.value))} className="w-full mt-2" />
-                </div>
-              </div>
-
-              <div className="overflow-x-auto rounded-xl border border-pashu-brown/10">
-                <table className="w-full text-sm">
-                  <thead className="bg-pashu-yellow/30 text-pashu-brown">
-                    <tr>
-                      <th className="text-left px-3 py-2">Position</th>
-                      <th className="text-left px-3 py-2">Image</th>
-                      <th className="text-right px-3 py-2">Objects</th>
-                      <th className="text-right px-3 py-2">Avg conf</th>
-                      <th className="text-right px-3 py-2">Hens</th>
-                      <th className="text-right px-3 py-2">Waste</th>
-                      <th className="text-right px-3 py-2">Vent</th>
-                      <th className="text-right px-3 py-2">Light</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {labeledResults.map((image) => (
-                      <tr key={`${image.position}-${image.filename}`} className="border-t border-pashu-brown/10">
-                        <td className="px-3 py-2">{image.label}</td>
-                        <td className="px-3 py-2">{image.filename}</td>
-                        <td className="px-3 py-2 text-right">{image.detections.length}</td>
-                        <td className="px-3 py-2 text-right">{(getAverageConfidence(image) * 100).toFixed(0)}%</td>
-                        <td className="px-3 py-2 text-right">{countByAlias(image, 'hen')}</td>
-                        <td className="px-3 py-2 text-right">{countByAlias(image, 'waste')}</td>
-                        <td className="px-3 py-2 text-right">{countByAlias(image, 'ventilation')}</td>
-                        <td className="px-3 py-2 text-right">{countByAlias(image, 'light')}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="rounded-xl border border-pashu-brown/10 p-4">
-                <h3 className="font-semibold text-pashu-brown">Detected Classes</h3>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {detectedClasses.length === 0 ? (
-                    <span className="text-sm text-pashu-brown/65">No classes detected</span>
-                  ) : (
-                    detectedClasses.map((className) => (
-                      <span key={className} className="px-2 py-1 rounded-full bg-pashu-brown/10 text-pashu-brown text-xs">{className}</span>
-                    ))
-                  )}
-                </div>
-              </div>
-
               <div className="space-y-3">
-                <h3 className="font-semibold text-pashu-brown">4. What To Do Now</h3>
-                <div className="rounded-xl border border-pashu-brown/10 p-4 bg-white">
+                <div className="rounded-[16px] border border-[#E5DED5] p-4 bg-white">
                   {!scanData ? (
-                    <p className="text-sm text-pashu-brown/70">Run scan to get action plan.</p>
+                    <p className="text-sm text-[#14532D]/70">Run scan to get action checklist.</p>
                   ) : (
-                    <ol className="space-y-2 text-sm text-pashu-brown/85 list-decimal pl-5">
+                    <ul className="space-y-2 text-sm text-[#14532D]/90">
                       {farmerActions.map((item, index) => (
-                        <li key={`${item.priority}-${index}`} className="rounded-lg bg-pashu-yellow/10 border border-pashu-brown/10 px-3 py-2">
-                          <span className="mr-2 inline-flex items-center rounded-full border border-pashu-brown/20 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
-                            {item.priority}
+                        <li key={`${item.priority}-${index}`} className="rounded-xl bg-[#FCFAF6] border border-[#E5DED5] px-3 py-2">
+                          <span className="mr-2">
+                            {item.priority === 'Immediate' ? '❌' : item.priority === 'Today' ? '⚠️' : '✔️'}
                           </span>
                           {item.text}
                         </li>
                       ))}
-                    </ol>
+                    </ul>
                   )}
                 </div>
               </div>
@@ -877,86 +1229,133 @@ export function MultiAngleAnalysis() {
           )}
         </div>
 
-        <div className="rounded-2xl border border-pashu-brown/10 bg-white shadow-pashu p-6">
-          <h2 className="text-xl font-semibold text-pashu-brown">Farm Health Score</h2>
-          <div className="mt-4 rounded-xl bg-pashu-brown text-white p-5 text-center">
-            <p className="text-sm text-white/80">Overall score</p>
-            <p className="mt-1 text-5xl font-extrabold">{score.overall}</p>
-            <p className="text-xs text-white/80">0 to 100</p>
+        <div className="rounded-[20px] bg-white p-5 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+          <h2 className="text-lg font-semibold text-[#14532D]">4. Farm Health Score</h2>
+          <div className="mt-4 flex justify-center">
+            <div className="relative h-40 w-40">
+              <svg viewBox="0 0 140 140" className="h-40 w-40 -rotate-90">
+                <circle cx="70" cy="70" r={ringRadius} fill="none" stroke="#E8E1D8" strokeWidth="12" />
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={ringRadius}
+                  fill="none"
+                  stroke={scoreColor}
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <p className="text-3xl font-bold text-[#14532D]">{score.overall}/100</p>
+                <p className="text-xs font-semibold" style={{ color: scoreColor }}>
+                  Farm Condition: {scoreCondition}
+                </p>
+              </div>
+            </div>
           </div>
-          {score.overall === 0 && (
-            <p className="mt-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
-              Uploaded photos are not recognized as poultry farm context.
+          {!poultryConfirmed ? (
+            <p className="mt-4 text-sm text-[#B91C1C] bg-[#FEF2F2] border border-[#FCA5A5] rounded-lg px-3 py-2">
+              Score will appear after valid poultry farm images are scanned.
             </p>
+          ) : (
+            <div className="mt-4 space-y-1 text-sm text-[#14532D]/85">
+              <p>Cleanliness: <strong>{score.cleanliness}</strong></p>
+              <p>Density: <strong>{score.density}</strong></p>
+              <p>Ventilation: <strong>{score.ventilation}</strong></p>
+              <p>Lighting: <strong>{score.lighting}</strong></p>
+              <p>Space usage: <strong>{score.spaceUsage}</strong></p>
+            </div>
           )}
-          <div className="mt-4 space-y-2 text-sm text-pashu-brown/80">
-            <p>Cleanliness: <strong>{score.cleanliness}</strong></p>
-            <p>Density: <strong>{score.density}</strong></p>
-            <p>Ventilation: <strong>{score.ventilation}</strong></p>
-            <p>Lighting: <strong>{score.lighting}</strong></p>
-            <p>Space usage: <strong>{score.spaceUsage}</strong></p>
-          </div>
         </div>
       </section>
 
-      <section className="mt-8 rounded-2xl border border-pashu-brown/10 bg-white shadow-pashu p-6">
-        <h2 className="text-xl font-semibold text-pashu-brown">5. Smart Notification System</h2>
+      <section className="mt-6 rounded-[20px] bg-white p-5 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+        <h2 className="text-lg font-semibold text-[#14532D]">6. Smart Notifications</h2>
         {!scanData ? (
-          <p className="mt-4 text-pashu-brown/70">Run scan to generate alerts.</p>
+          <p className="mt-3 text-sm text-[#14532D]/70">Run scan to view alerts.</p>
         ) : (
-          <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-            {displayAlerts.map((alert) => (
-              <div key={alert} className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">
-                {alert}
-              </div>
-            ))}
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+            {displayAlerts.map((alert) => {
+              const lower = alert.toLowerCase()
+              const danger = lower.includes('weak') || lower.includes('high') || lower.includes('overcrowd')
+              return (
+                <div
+                  key={alert}
+                  className={`rounded-xl border p-3 text-sm ${
+                    danger
+                      ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#B91C1C]'
+                      : 'bg-[#FFFBEB] border-[#FCD34D] text-[#B45309]'
+                  }`}
+                >
+                  <p>{danger ? '🔴' : '🟠'} {alert}</p>
+                </div>
+              )
+            })}
           </div>
         )}
         {weatherSnapshot && (
-          <div className="mt-4 rounded-lg border border-pashu-brown/10 bg-pashu-yellow/15 px-3 py-2 text-sm text-pashu-brown/80">
-            Weather source: <strong>{weatherSnapshot.source}</strong> | Temp: <strong>{weatherSnapshot.temperatureC.toFixed(1)}C</strong> | Humidity: <strong>{weatherSnapshot.humidity.toFixed(0)}%</strong> | Wind: <strong>{weatherSnapshot.windKph.toFixed(1)} km/h</strong> | Condition: <strong>{weatherSnapshot.condition}</strong>
-          </div>
+          <p className="mt-3 text-xs text-[#14532D]/75">
+            Weather: {weatherSnapshot.temperatureC.toFixed(1)}C, Humidity {weatherSnapshot.humidity.toFixed(0)}%, Wind {weatherSnapshot.windKph.toFixed(1)} km/h
+          </p>
         )}
       </section>
 
-      <section className="mt-8 rounded-2xl border border-pashu-brown/10 bg-white shadow-pashu p-6 mb-6">
-        <h2 className="text-xl font-semibold text-pashu-brown">6. Gemini Suggestions</h2>
-        {scanData && (
-          <p className="mt-2 text-xs text-pashu-brown/70">
-            Source: <strong>{geminiSource ?? 'unknown'}</strong>
-            {geminiResolvedModel ? <> | Model: <strong>{geminiResolvedModel}</strong></> : null}
-          </p>
-        )}
+      <section className="mt-6 rounded-[20px] bg-white p-5 shadow-[0_8px_24px_rgba(20,23,28,0.08)] mb-6">
+        <h2 className="text-lg font-semibold text-[#14532D]">7. AI Suggestions</h2>
+        {geminiSource === 'fallback' ? <p className="mt-2 text-xs text-[#B45309]">Using safe local tips right now.</p> : null}
         {!scanData ? (
-          <p className="mt-4 text-pashu-brown/70">Scan images to generate AI suggestions.</p>
+          <p className="mt-3 text-sm text-[#14532D]/70">Scan to get AI suggestions.</p>
         ) : geminiSuggestionViews.length === 0 ? (
-          <p className="mt-4 text-pashu-brown/70">No Gemini suggestions yet.</p>
+          <p className="mt-3 text-sm text-[#14532D]/70">No extra suggestions right now.</p>
         ) : (
-          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
             {geminiSuggestionViews.map((item, index) => {
               return (
                 <div
                   key={`${index}-${item.zone}-${item.suggestion}`}
-                  className="rounded-xl border border-pashu-brown/10 bg-pashu-yellow/10 px-4 py-3"
+                  className="rounded-[16px] border border-[#E5DED5] bg-[#FCFAF6] px-4 py-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-pashu-brown">Suggestion - {item.zone}</p>
-                    <span className="inline-flex items-center rounded-full border border-pashu-brown/20 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-pashu-brown">
+                    <p className="text-sm font-semibold text-[#14532D]">📌 {item.zone}</p>
+                    <span className="inline-flex items-center rounded-full border border-[#D6CCC2] bg-white px-2 py-0.5 text-[11px] font-semibold uppercase text-[#14532D]">
                       {item.priority}
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-pashu-brown/85">{item.suggestion}</p>
+                  <p className="mt-2 text-sm text-[#14532D]/85">{item.suggestion}</p>
                 </div>
               )
             })}
           </div>
         )}
         {insightError && (
-          <p className="mt-4 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-sm px-3 py-2">
+          <p className="mt-3 rounded-xl bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] text-sm px-3 py-2">
             {insightError}
           </p>
         )}
       </section>
+      {nonFarmPopupOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4">
+          <div className="w-full max-w-md rounded-[20px] border border-[#FCA5A5] bg-white p-5 shadow-[0_20px_40px_rgba(15,23,42,0.24)]">
+            <h3 className="text-lg font-semibold text-[#B91C1C]">Poultry farm not detected</h3>
+            <p className="mt-2 text-sm text-[#7F1D1D]">
+              These images do not look like a poultry farm for this model. Press OK to clear all fields and upload fresh farm photos.
+            </p>
+            <button
+              type="button"
+              onClick={handleNonFarmPopupOk}
+              className="mt-4 w-full rounded-xl bg-[#DC2626] px-4 py-2 text-sm font-semibold text-white hover:bg-[#B91C1C]"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
+
+
+
+
