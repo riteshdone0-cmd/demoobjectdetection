@@ -2,8 +2,15 @@ import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useI18n } from '../contexts/LanguageContext'
+import { useAuth } from '../contexts/AuthContext'
 
-const navLinks = [
+type NavLinkItem = {
+  to: string
+  key: string
+  highlight?: boolean
+}
+
+const navLinks: NavLinkItem[] = [
   { to: '/home', key: 'nav.home' },
   { to: '/farm-listing', key: 'nav.farms' },
   { to: '/dealers', key: 'nav.dealers' },
@@ -14,23 +21,25 @@ const navLinks = [
   { to: '/dashboard', key: 'nav.dashboard' },
   { to: '/chatbot', key: 'nav.chatbot' },
   { to: '/admin', key: 'nav.admin', highlight: true },
-] as const
+]
 
 export function Navbar() {
   const [open, setOpen] = useState(false)
   const location = useLocation()
-  const { lang, setLang, t } = useI18n()
+  const { t } = useI18n()
+  const { user, profile, logout } = useAuth()
 
   return (
     <nav className="sticky top-0 z-50 w-full bg-pashu-white/95 backdrop-blur border-b border-pashu-brown/10 shadow-pashu">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           <Link to="/home" className="flex items-center gap-2 shrink-0">
-            <span className="text-2xl" aria-hidden>🐔</span>
+            <span className="text-2xl" aria-hidden>
+              🐔
+            </span>
             <span className="font-bold text-xl text-pashu-brown">PashuMitra</span>
           </Link>
 
-          {/* Desktop nav */}
           <div className="hidden lg:flex items-center gap-1">
             {navLinks.map(({ to, key, highlight }) => (
               <Link
@@ -40,36 +49,34 @@ export function Navbar() {
                   location.pathname === to
                     ? 'bg-pashu-red text-white'
                     : highlight
-                    ? 'bg-pashu-brown text-white hover:bg-pashu-brown/90'
-                    : 'text-pashu-brown hover:bg-pashu-yellow'
+                      ? 'bg-pashu-brown text-white hover:bg-pashu-brown/90'
+                      : 'text-pashu-brown hover:bg-pashu-yellow'
                 }`}
               >
                 {t(key)}
               </Link>
             ))}
-            <div className="ml-4 flex items-center gap-1 rounded-full border border-pashu-brown/20 bg-pashu-yellow/40 px-1 py-0.5 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                className={`px-2 py-0.5 rounded-full ${
-                  lang === 'en' ? 'bg-pashu-brown text-white' : 'text-pashu-brown'
-                }`}
+            {user ? (
+              <div className="ml-3 flex items-center gap-2">
+                <span className="text-xs text-pashu-brown/80 max-w-28 truncate">{profile?.fullName || 'Farmer'}</span>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="rounded-lg bg-pashu-red px-3 py-2 text-xs font-semibold text-white hover:bg-pashu-red/90"
+                >
+                  Logout
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/farmer-auth"
+                className="ml-3 rounded-lg bg-[#1f7a37] px-3 py-2 text-xs font-semibold text-white hover:bg-[#17662e]"
               >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('mr')}
-                className={`px-2 py-0.5 rounded-full ${
-                  lang === 'mr' ? 'bg-pashu-brown text-white' : 'text-pashu-brown'
-                }`}
-              >
-                MR
-              </button>
-            </div>
+                Farmer Login
+              </Link>
+            )}
           </div>
 
-          {/* Mobile menu button */}
           <button
             type="button"
             className="lg:hidden p-2 rounded-lg text-pashu-brown hover:bg-pashu-yellow"
@@ -105,32 +112,36 @@ export function Navbar() {
                   to={to}
                   onClick={() => setOpen(false)}
                   className={`px-4 py-3 rounded-lg text-sm font-medium ${
-                    location.pathname === to ? 'bg-pashu-red text-white' : highlight ? 'bg-pashu-brown text-white' : 'text-pashu-brown hover:bg-pashu-yellow'
+                    location.pathname === to
+                      ? 'bg-pashu-red text-white'
+                      : highlight
+                        ? 'bg-pashu-brown text-white'
+                        : 'text-pashu-brown hover:bg-pashu-yellow'
                   }`}
                 >
                   {t(key)}
                 </Link>
               ))}
-              <div className="mt-2 flex gap-2">
+              {user ? (
                 <button
                   type="button"
-                  onClick={() => setLang('en')}
-                  className={`flex-1 py-2 rounded-lg text-sm font-semibold ${
-                    lang === 'en' ? 'bg-pashu-brown text-white' : 'bg-pashu-yellow text-pashu-brown'
-                  }`}
+                  onClick={() => {
+                    void logout()
+                    setOpen(false)
+                  }}
+                  className="mt-2 w-full rounded-lg bg-pashu-red py-2 text-sm font-semibold text-white"
                 >
-                  English
+                  Logout ({profile?.fullName || 'Farmer'})
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setLang('mr')}
-                  className={`flex-1 py-2 rounded-lg text-sm font-semibold ${
-                    lang === 'mr' ? 'bg-pashu-brown text-white' : 'bg-pashu-yellow text-pashu-brown'
-                  }`}
+              ) : (
+                <Link
+                  to="/farmer-auth"
+                  onClick={() => setOpen(false)}
+                  className="mt-2 block w-full rounded-lg bg-[#1f7a37] py-2 text-center text-sm font-semibold text-white"
                 >
-                  मराठी
-                </button>
-              </div>
+                  Farmer Login / Register
+                </Link>
+              )}
             </div>
           </motion.div>
         )}
@@ -138,3 +149,4 @@ export function Navbar() {
     </nav>
   )
 }
+

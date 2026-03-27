@@ -1,0 +1,8 @@
+path: C:\Users\rites\OneDrive\Documents\Degree\Project Competetion\my-app\\server\\datasets\object_detection_bootstrap
+train: train/images
+val: val/images
+nc: 1
+names:
+- bird
+
+

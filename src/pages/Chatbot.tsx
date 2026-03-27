@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { fetchGeminiChatReply, type ChatMessagePayload } from '../services/chat'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { useAuth } from '../contexts/AuthContext'
 
 type ChartData = {
   title: string
@@ -12,7 +13,13 @@ type ChartData = {
   note?: string
 }
 
-type Message = { role: 'user' | 'assistant'; text: string; chart?: ChartData | null }
+type ImageData = {
+  url: string
+  title?: string
+  source?: string
+}
+
+type Message = { role: 'user' | 'assistant'; text: string; chart?: ChartData | null; image?: ImageData | null }
 type Conversation = { id: string; title: string; updatedAt: number; messages: Message[] }
 type LanguageCode = 'en' | 'hi' | 'mr' | 'ur'
 
@@ -48,11 +55,11 @@ const UI_TEXT: Record<
     unavailable: 'Gemini unavailable',
     history: 'History',
     newChat: 'New Chat',
-    refreshChat: 'Refresh Chat',
+    refreshChat: 'Refresh Chat', 
     emptyTitle: 'Ask anything about your farm',
     emptyHint: 'Try a quick question below to start.',
     listening: 'Listening...',
-    typing: 'AI is typing',
+    typing: 'PashuMitra Is Typing',
     askPlaceholder: 'Ask in simple words...',
     send: 'Send',
     sending: 'Sending...',
@@ -146,11 +153,12 @@ function buildInitialConversation(language: LanguageCode): Conversation {
     id: crypto.randomUUID(),
     title: UI_TEXT[language].newChat,
     updatedAt: Date.now(),
-    messages: [{ role: 'assistant', text: UI_TEXT[language].welcome, chart: null }],
+    messages: [{ role: 'assistant', text: UI_TEXT[language].welcome, chart: null, image: null }],
   }
 }
 
 export function Chatbot() {
+  const { user } = useAuth()
   const [language, setLanguage] = useState<LanguageCode>('en')
   const [isListening, setIsListening] = useState(false)
   const recognitionRef = useRef<{
@@ -163,17 +171,12 @@ export function Chatbot() {
     onerror: ((event: { error?: string }) => void) | null
     onend: (() => void) | null
   } | null>(null)
-  const [conversations, setConversations] = useState<Conversation[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY)
-      if (!raw) return [buildInitialConversation('en')]
-      const parsed = JSON.parse(raw) as Conversation[]
-      return parsed.length > 0 ? parsed : [buildInitialConversation('en')]
-    } catch {
-      return [buildInitialConversation('en')]
-    }
-  })
-  const [activeId, setActiveId] = useState<string>(() => conversations[0]?.id ?? buildInitialConversation('en').id)
+  const userStorageKey = useMemo(
+    () => `${STORAGE_KEY}_${user?.uid ?? 'guest'}`,
+    [user?.uid],
+  )
+  const [conversations, setConversations] = useState<Conversation[]>([buildInitialConversation('en')])
+  const [activeId, setActiveId] = useState<string>(() => buildInitialConversation('en').id)
   const [input, setInput] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -209,8 +212,33 @@ export function Chatbot() {
   }, [messages, isSending])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations))
-  }, [conversations])
+    try {
+      const raw = localStorage.getItem(userStorageKey)
+      if (!raw) {
+        const starter = buildInitialConversation(language)
+        setConversations([starter])
+        setActiveId(starter.id)
+        return
+      }
+      const parsed = JSON.parse(raw) as Conversation[]
+      if (parsed.length === 0) {
+        const starter = buildInitialConversation(language)
+        setConversations([starter])
+        setActiveId(starter.id)
+        return
+      }
+      setConversations(parsed)
+      setActiveId(parsed[0].id)
+    } catch {
+      const starter = buildInitialConversation(language)
+      setConversations([starter])
+      setActiveId(starter.id)
+    }
+  }, [userStorageKey, language])
+
+  useEffect(() => {
+    localStorage.setItem(userStorageKey, JSON.stringify(conversations))
+  }, [conversations, userStorageKey])
 
   useEffect(() => {
     return () => {
@@ -237,7 +265,7 @@ export function Chatbot() {
     const trimmed = corrected.trim()
     if (!trimmed || isSending || !activeConversation) return
 
-    const nextMessages: Message[] = [...activeConversation.messages, { role: 'user', text: trimmed, chart: null }]
+    const nextMessages: Message[] = [...activeConversation.messages, { role: 'user', text: trimmed, chart: null, image: null }]
     const isDefaultTitle = Object.values(UI_TEXT).some((langText) => langText.newChat === activeConversation.title)
     const draft: Conversation = {
       ...activeConversation,
@@ -270,7 +298,7 @@ export function Chatbot() {
       const finalConversation: Conversation = {
         ...draft,
         updatedAt: Date.now(),
-        messages: [...draft.messages, { role: 'assistant', text: result.reply, chart: result.chart ?? null }],
+        messages: [...draft.messages, { role: 'assistant', text: result.reply, chart: result.chart ?? null, image: result.image ?? null }],
       }
       upsertConversation(finalConversation)
     } catch (err) {
@@ -343,7 +371,7 @@ export function Chatbot() {
       ...activeConversation,
       title: t.newChat,
       updatedAt: Date.now(),
-      messages: [{ role: 'assistant', text: t.welcome }],
+      messages: [{ role: 'assistant', text: t.welcome, chart: null, image: null }],
     }
     upsertConversation(cleared)
     setError(null)
@@ -377,7 +405,7 @@ export function Chatbot() {
       ...activeConversation,
       title: t.newChat,
       updatedAt: activeConversation.updatedAt,
-      messages: [{ role: 'assistant', text: t.welcome, chart: null }],
+      messages: [{ role: 'assistant', text: t.welcome, chart: null, image: null }],
     }
     upsertConversation(updated)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -413,10 +441,10 @@ export function Chatbot() {
     <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 bg-[#F8F5F0]"
+      className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 bg-[#F8F5F0] h-[calc(100vh-64px)]"
     >
-      <div className="rounded-[20px] border border-[#DED6CC] bg-[#FFFDF9] shadow-[0_20px_45px_rgba(17,24,39,0.12)] overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[#E8E1D8] px-4 py-3 bg-gradient-to-r from-[#FFF6D6] to-[#FFFDF9]">
+      <div className="rounded-[20px] border border-[#DED6CC] bg-[#FFFDF9] shadow-[0_20px_45px_rgba(17,24,39,0.12)] overflow-hidden h-full flex flex-col">
+        <div className="flex items-center justify-between border-b border-[#E8E1D8] px-3 sm:px-4 py-3 bg-gradient-to-r from-[#FFF6D6] to-[#FFFDF9]">
           <div>
             <h1 className="text-xl font-bold text-[#3F2A1D]">PashuMitra AI Assistant</h1>
             <p className="text-xs text-[#6B4D3A]">
@@ -458,9 +486,9 @@ export function Chatbot() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] min-h-[700px]">
-          <aside className={`${sidebarOpen ? 'block' : 'hidden'} lg:block border-r border-[#E8E1D8] bg-[#FFFAEE]`}>
-            <div className="p-3 space-y-2">
+        <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] flex-1 min-h-0">
+          <aside className={`${sidebarOpen ? 'block' : 'hidden'} lg:block border-r border-[#E8E1D8] bg-[#FFFAEE] min-h-0`}>
+            <div className="h-full overflow-y-auto p-3 space-y-2">
               {conversations.map((conv) => (
                 <div
                   key={conv.id}
@@ -498,8 +526,8 @@ export function Chatbot() {
             </div>
           </aside>
 
-          <div className="flex flex-col">
-            <div className="border-b border-[#E8E1D8] px-4 py-2 flex items-center justify-between bg-white/80">
+          <div className="flex flex-col min-h-0">
+            <div className="border-b border-[#E8E1D8] px-3 sm:px-4 py-2 flex items-center justify-between bg-white/80">
               <p className="text-sm font-semibold text-[#3F2A1D]">{activeConversation?.title ?? 'Chat'}</p>
               <button
                 type="button"
@@ -510,7 +538,7 @@ export function Chatbot() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#F8F5F0]">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4 bg-[#F8F5F0]">
               {!hasUserMessages && (
                 <div className="rounded-2xl border border-dashed border-[#D8CCBF] bg-white/80 p-6 text-center">
                   <div className="text-5xl">🐔</div>
@@ -576,6 +604,18 @@ export function Chatbot() {
                           {m.chart.note ? <p className="mt-1 text-[11px] text-[#7C5A45]">{m.chart.note}</p> : null}
                         </div>
                       ) : null}
+                      {m.role === 'assistant' && m.image?.url ? (
+                        <div className="mt-3 rounded-xl border border-[#E8E1D8] bg-white p-3">
+                          <img
+                            src={m.image.url}
+                            alt={m.image.title || 'Poultry reference'}
+                            className="h-56 w-full rounded-lg object-cover"
+                            loading="lazy"
+                          />
+                          {m.image.title ? <p className="mt-2 text-xs text-[#7C5A45]">{m.image.title}</p> : null}
+                          {m.image.source ? <p className="text-[11px] text-[#7C5A45]/85">Source: {m.image.source}</p> : null}
+                        </div>
+                      ) : null}
                     </div>
                     {m.role === 'user' && (
                       <div className="h-8 w-8 rounded-full bg-[#DCFCE7] border border-[#86EFAC] flex items-center justify-center text-sm">
@@ -613,7 +653,7 @@ export function Chatbot() {
             {error && (
               <p className="px-4 py-2 text-xs text-red-700 bg-red-50 border-t border-red-200">{error}</p>
             )}
-            <div className="border-t border-[#E8E1D8] bg-white p-4">
+            <div className="border-t border-[#E8E1D8] bg-white p-3 sm:p-4">
               <div className="mb-3 flex sm:hidden items-center gap-2 rounded-xl border border-[#D8CCBF] bg-[#FFFEFB] px-3 py-2">
                 <span className="text-sm" aria-hidden="true">??</span>
                 <select
@@ -628,7 +668,7 @@ export function Chatbot() {
                   ))}
                 </select>
               </div>
-              <div className="mb-3 flex flex-wrap gap-2">
+              <div className="mb-3 flex flex-wrap gap-2 max-h-20 sm:max-h-none overflow-y-auto pr-1">
                 {t.quickPrompts.map((prompt) => (
                   <button
                     key={prompt}
@@ -642,11 +682,11 @@ export function Chatbot() {
                 ))}
               </div>
 
-              <div className="flex gap-2 items-center">
+              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
                 <button
                   type="button"
                   onClick={toggleVoiceInput}
-                  className={`inline-flex h-12 w-12 items-center justify-center rounded-xl border p-0 leading-none text-[#3F2A1D] transition-colors ${
+                  className={`inline-flex h-12 w-full sm:w-12 items-center justify-center rounded-xl border p-0 leading-none text-[#3F2A1D] transition-colors ${
                     !micSupported
                       ? 'cursor-not-allowed border-[#E5DED5] bg-[#F7F4EF] text-[#A08A78]'
                       : isListening
@@ -681,7 +721,7 @@ export function Chatbot() {
                 <button
                   type="button"
                   onClick={() => void send()}
-                  className="h-12 px-5 bg-[#16A34A] text-white font-semibold rounded-xl hover:bg-[#15803D] transition-all hover:scale-[1.02] disabled:opacity-60"
+                  className="h-12 px-5 w-full sm:w-auto bg-[#16A34A] text-white font-semibold rounded-xl hover:bg-[#15803D] transition-all hover:scale-[1.02] disabled:opacity-60"
                   disabled={isSending}
                 >
                   {isSending ? t.sending : t.send}

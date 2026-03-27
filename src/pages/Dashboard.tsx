@@ -13,6 +13,7 @@ import {
   Pie,
   Cell,
 } from 'recharts'
+import { useAuth } from '../contexts/AuthContext'
 
 const revenueData = [
   { month: 'Jan', revenue: 42000 },
@@ -37,6 +38,7 @@ const stats = [
 ]
 
 export function Dashboard() {
+  const { profile } = useAuth()
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -45,6 +47,16 @@ export function Dashboard() {
     >
       <h1 className="text-3xl font-bold text-pashu-brown">Farmer Dashboard</h1>
       <p className="mt-1 text-pashu-brown/75">Login required for your data. Below is a sample layout with analytics.</p>
+      {profile && (
+        <div className="mt-4 rounded-2xl border border-pashu-brown/10 bg-pashu-white p-4 shadow-pashu">
+          <p className="text-sm text-pashu-brown/80">
+            Logged in farmer: <span className="font-semibold text-pashu-brown">{profile.fullName}</span>
+          </p>
+          <p className="text-sm text-pashu-brown/80">
+            Farm: <span className="font-semibold text-pashu-brown">{profile.farmName}</span> | {profile.village}, {profile.district}, {profile.state}
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mt-8">
         {stats.map((s, i) => (
@@ -79,7 +91,7 @@ export function Dashboard() {
                 <CartesianGrid strokeDasharray="3 3" stroke="#6B422620" />
                 <XAxis dataKey="month" stroke="#6B4226" fontSize={12} />
                 <YAxis stroke="#6B4226" fontSize={12} tickFormatter={(v) => `₹${v / 1000}k`} />
-                <Tooltip formatter={(v: unknown) => [`₹${v}`, 'Revenue']} />
+                <Tooltip formatter={(v: number | string) => [`₹${String(v)}`, 'Revenue']} />
                 <Area type="monotone" dataKey="revenue" stroke="#6B4226" strokeWidth={2} fill="url(#colorRevenue)" />
               </AreaChart>
             </ResponsiveContainer>
@@ -106,7 +118,7 @@ export function Dashboard() {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(v: unknown) => [v, 'Count']} />
+                <Tooltip formatter={(v: number | string) => [String(v), 'Count']} />
               </PieChart>
             </ResponsiveContainer>
           </div>
@@ -121,7 +133,7 @@ export function Dashboard() {
               <CartesianGrid strokeDasharray="3 3" stroke="#6B422620" />
               <XAxis dataKey="month" stroke="#6B4226" fontSize={12} />
               <YAxis stroke="#6B4226" fontSize={12} tickFormatter={(v) => `₹${v / 1000}k`} />
-              <Tooltip formatter={(v: unknown) => [`₹${v}`, 'Sales']} />
+              <Tooltip formatter={(v: number | string) => [`₹${String(v)}`, 'Sales']} />
               <Bar dataKey="revenue" fill="#C62828" radius={[4, 4, 0, 0]} name="Sales" />
             </BarChart>
           </ResponsiveContainer>

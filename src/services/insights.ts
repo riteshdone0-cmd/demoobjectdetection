@@ -38,6 +38,7 @@ export async function fetchGeminiSuggestions(payload: {
   findings: Array<{ zone: string; issue: string; action: string; severity: string }>
   score: Record<string, number>
   weatherAlerts: string[]
+  language?: 'en' | 'hi' | 'mr' | 'ur'
 }): Promise<SuggestionResponse> {
   const response = await fetch('/api/insights/suggestions', {
     method: 'POST',
@@ -59,6 +60,7 @@ export async function fetchGeminiVisionSuggestions(
     findings: Array<{ zone: string; issue: string; action: string; severity: string }>
     score: Record<string, number>
     weatherAlerts: string[]
+    language?: 'en' | 'hi' | 'mr' | 'ur'
   },
   images: File[],
 ): Promise<SuggestionResponse> {

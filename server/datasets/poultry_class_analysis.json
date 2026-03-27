@@ -1,0 +1,401 @@
+{
+  "data_yaml": "server\\datasets\\data.local.1.yaml",
+  "nc_declared": 1000,
+  "names_count": 1000,
+  "poultry_relevant_count": 76,
+  "coverage": {
+    "birds": 20,
+    "housing": 15,
+    "feed_water": 22,
+    "environment": 9,
+    "hygiene_health": 15
+  },
+  "poultry_relevant_classes": [
+    {
+      "id": 10,
+      "name": "chicken"
+    },
+    {
+      "id": 11,
+      "name": "rooster"
+    },
+    {
+      "id": 12,
+      "name": "hen"
+    },
+    {
+      "id": 13,
+      "name": "chick"
+    },
+    {
+      "id": 14,
+      "name": "duck"
+    },
+    {
+      "id": 15,
+      "name": "duckChick"
+    },
+    {
+      "id": 16,
+      "name": "turkey"
+    },
+    {
+      "id": 17,
+      "name": "goose"
+    },
+    {
+      "id": 18,
+      "name": "quail"
+    },
+    {
+      "id": 25,
+      "name": "broilerChicken"
+    },
+    {
+      "id": 26,
+      "name": "layerChicken"
+    },
+    {
+      "id": 27,
+      "name": "bantamChicken"
+    },
+    {
+      "id": 28,
+      "name": "silkieChicken"
+    },
+    {
+      "id": 29,
+      "name": "cornishHen"
+    },
+    {
+      "id": 30,
+      "name": "poultryHouse"
+    },
+    {
+      "id": 31,
+      "name": "openSidedHouse"
+    },
+    {
+      "id": 32,
+      "name": "closedHouse"
+    },
+    {
+      "id": 33,
+      "name": "mobileCoop"
+    },
+    {
+      "id": 34,
+      "name": "chickenCoop"
+    },
+    {
+      "id": 35,
+      "name": "duckPond"
+    },
+    {
+      "id": 36,
+      "name": "birdCage"
+    },
+    {
+      "id": 37,
+      "name": "batterycage"
+    },
+    {
+      "id": 38,
+      "name": "enrichedCage"
+    },
+    {
+      "id": 39,
+      "name": "freeRangeZone"
+    },
+    {
+      "id": 40,
+      "name": "nestingBox"
+    },
+    {
+      "id": 41,
+      "name": "nestingTray"
+    },
+    {
+      "id": 42,
+      "name": "perch"
+    },
+    {
+      "id": 43,
+      "name": "roostingBar"
+    },
+    {
+      "id": 44,
+      "name": "drinkerLine"
+    },
+    {
+      "id": 45,
+      "name": "nippleDrinker"
+    },
+    {
+      "id": 46,
+      "name": "bellDrinker"
+    },
+    {
+      "id": 47,
+      "name": "cupDrinker"
+    },
+    {
+      "id": 48,
+      "name": "feedingTrough"
+    },
+    {
+      "id": 49,
+      "name": "tubFeeder"
+    },
+    {
+      "id": 50,
+      "name": "chainFeeder"
+    },
+    {
+      "id": 51,
+      "name": "feedPan"
+    },
+    {
+      "id": 52,
+      "name": "feedLine"
+    },
+    {
+      "id": 53,
+      "name": "ventilationFan"
+    },
+    {
+      "id": 54,
+      "name": "exhaustFan"
+    },
+    {
+      "id": 55,
+      "name": "inletCurtain"
+    },
+    {
+      "id": 56,
+      "name": "evaporativeCooler"
+    },
+    {
+      "id": 57,
+      "name": "heatingLamp"
+    },
+    {
+      "id": 58,
+      "name": "gasBrooder"
+    },
+    {
+      "id": 59,
+      "name": "lightingSystem"
+    },
+    {
+      "id": 70,
+      "name": "automatedFeeder"
+    },
+    {
+      "id": 71,
+      "name": "feedSilo"
+    },
+    {
+      "id": 72,
+      "name": "feedSack"
+    },
+    {
+      "id": 73,
+      "name": "feedBin"
+    },
+    {
+      "id": 74,
+      "name": "feedMixer"
+    },
+    {
+      "id": 75,
+      "name": "feedAuger"
+    },
+    {
+      "id": 76,
+      "name": "feedTruck"
+    },
+    {
+      "id": 77,
+      "name": "waterTank"
+    },
+    {
+      "id": 78,
+      "name": "waterPump"
+    },
+    {
+      "id": 79,
+      "name": "waterFilter"
+    },
+    {
+      "id": 80,
+      "name": "waterMeter"
+    },
+    {
+      "id": 81,
+      "name": "waterPipe"
+    },
+    {
+      "id": 83,
+      "name": "fogger"
+    },
+    {
+      "id": 84,
+      "name": "manureScraper"
+    },
+    {
+      "id": 85,
+      "name": "manureConveyor"
+    },
+    {
+      "id": 86,
+      "name": "manureBelt"
+    },
+    {
+      "id": 87,
+      "name": "manurePit"
+    },
+    {
+      "id": 88,
+      "name": "litter"
+    },
+    {
+      "id": 93,
+      "name": "disinfectantSprayer"
+    },
+    {
+      "id": 94,
+      "name": "footBath"
+    },
+    {
+      "id": 95,
+      "name": "sanitationTunnel"
+    },
+    {
+      "id": 97,
+      "name": "catchingCage"
+    },
+    {
+      "id": 99,
+      "name": "disinfectantStation"
+    },
+    {
+      "id": 106,
+      "name": "wasteContainer"
+    },
+    {
+      "id": 107,
+      "name": "biosecuritySign"
+    },
+    {
+      "id": 110,
+      "name": "vaccinationGun"
+    },
+    {
+      "id": 111,
+      "name": "syringePoultry"
+    },
+    {
+      "id": 112,
+      "name": "medicineBottle"
+    },
+    {
+      "id": 114,
+      "name": "feedAdditiveContainer"
+    },
+    {
+      "id": 121,
+      "name": "mortBin"
+    },
+    {
+      "id": 122,
+      "name": "deadBirdBag"
+    },
+    {
+      "id": 127,
+      "name": "emergencyLight"
+    }
+  ],
+  "training_recommendation": {
+    "note": "Train only poultry-relevant class IDs for better farm detection quality. Use these IDs with Ultralytics --classes or create a remapped subset dataset.",
+    "max_class_id_filter": 129,
+    "class_ids": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      93,
+      94,
+      95,
+      97,
+      99,
+      106,
+      107,
+      110,
+      111,
+      112,
+      114,
+      121,
+      122,
+      127
+    ]
+  }
+}

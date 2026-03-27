@@ -16,6 +16,11 @@ export type ChatReplyResponse = {
     unit?: string
     note?: string
   } | null
+  image?: {
+    url: string
+    title?: string
+    source?: string
+  } | null
 }
 
 export async function fetchGeminiChatReply(messages: ChatMessagePayload[]): Promise<ChatReplyResponse> {
@@ -44,7 +49,7 @@ export async function fetchGeminiChatReply(messages: ChatMessagePayload[]): Prom
 
       if (message.toLowerCase().includes('model not found')) {
         message =
-          'Gemini model is unavailable. Set GEMINI_MODEL=gemini-2.5-flash in backend/.env and restart backend server.'
+          'Gemini model is unavailable. Set GEMINI_MODEL=gemini-2.5-flash in server/.env and restart server.'
       }
       throw new Error(message)
     }
@@ -56,6 +61,7 @@ export async function fetchGeminiChatReply(messages: ChatMessagePayload[]): Prom
       resolvedModel: data.resolvedModel ?? null,
       error: data.error ?? null,
       chart: data.chart ?? null,
+      image: data.image ?? null,
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {

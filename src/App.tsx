@@ -20,6 +20,9 @@ import { Chatbot } from './pages/Chatbot'
 import { Admin } from './pages/Admin'
 import { MultiAngleAnalysis } from './pages/MultiAngleAnalysis'
 import { LanguageProvider } from './contexts/LanguageContext'
+import { AuthProvider } from './contexts/AuthContext'
+import { ProtectedRoute } from './components/ProtectedRoute'
+import { FarmerAuth } from './pages/FarmerAuth'
 
 function Layout() {
   return (
@@ -40,9 +43,31 @@ function Layout() {
           <Route path="/training/:id" element={<TrainingDetail />} />
           <Route path="/ecommerce" element={<Ecommerce />} />
           <Route path="/ecommerce/:id" element={<ProductDetail />} />
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/multi-angle-analysis" element={<MultiAngleAnalysis />} />
-          <Route path="/chatbot" element={<Chatbot />} />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <Dashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/multi-angle-analysis"
+            element={
+              <ProtectedRoute>
+                <MultiAngleAnalysis />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/farmer-auth" element={<FarmerAuth />} />
+          <Route
+            path="/chatbot"
+            element={
+              <ProtectedRoute>
+                <Chatbot />
+              </ProtectedRoute>
+            }
+          />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
@@ -55,12 +80,14 @@ function Layout() {
 export default function App() {
   return (
     <LanguageProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Loader />} />
-          <Route path="*" element={<Layout />} />
-        </Routes>
-      </BrowserRouter>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<Loader />} />
+            <Route path="*" element={<Layout />} />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
     </LanguageProvider>
   )
 }
